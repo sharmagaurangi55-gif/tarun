@@ -1,0 +1,6 @@
+{
+  "name": "GVE Jewells",
+  "description": "Premium anti-tarnish fashion jewellery e-commerce application with personalized styling quiz, jewellery care guides, and digital studio experience.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
