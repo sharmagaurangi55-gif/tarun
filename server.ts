@@ -10,11 +10,23 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const isProd = process.env.NODE_ENV === 'production';
+const HOST = process.env.HOST || '0.0.0.0';
+const distDir = path.resolve(__dirname, 'dist');
+const isDevScript = process.env.npm_lifecycle_event === 'dev';
+const isProd =
+  process.env.NODE_ENV === 'production' ||
+  (!isDevScript &&
+    process.env.NODE_ENV !== 'development' &&
+    fs.existsSync(path.resolve(distDir, 'index.html')));
 
 // Server-side private storage directories (outside public/ and dist/)
-const DATA_DIR = path.resolve(__dirname, 'data');
-const UPLOADS_DIR = path.resolve(__dirname, 'uploads');
+// Can be overridden via DATA_DIR / UPLOADS_DIR on Hostinger for persistent storage across deploys
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(__dirname, 'data');
+const UPLOADS_DIR = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : path.resolve(__dirname, 'uploads');
 const ADMIN_AUTH_FILE = path.resolve(DATA_DIR, 'admin-auth.json');
 const CATALOG_FILE = path.resolve(DATA_DIR, 'catalog.json');
 
@@ -365,6 +377,11 @@ app.get('/api/uploads/:filename', (req: Request, res: Response) => {
 // JSON parser for remaining API routes
 app.use(express.json({ limit: '1mb' }));
 
+// Health check endpoint for Hostinger uptime/process checks
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ ok: true, mode: isProd ? 'production' : 'development' });
+});
+
 // Public admin configuration status (does NOT leak email or credentials)
 app.get('/api/admin/status', (_req: Request, res: Response) => {
   const mode = getAuthMode();
@@ -636,16 +653,41 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
+    app.use(
+      express.static(distDir, {
+        index: false,
+        maxAge: '7d',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
+    app.get('*', (req: Request, res: Response) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API route not found.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`GVE Jewells server listening on http://localhost:${PORT}`);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`GVE Jewells server listening on http://${HOST}:${PORT} (${isProd ? 'production' : 'development'})`);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down cleanly...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {
